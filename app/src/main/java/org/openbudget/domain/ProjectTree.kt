@@ -20,7 +20,7 @@ object ProjectTree {
             while (parentId != null) {
                 require(visited.add(parentId)) { "Project hierarchy contains a cycle" }
                 val parent = byId[parentId] ?: error("Missing parent project $parentId")
-                require(parent.level == depth) { "Project levels are inconsistent" }
+                require(parent.level == project.level - depth) { "Project levels are inconsistent" }
                 depth++
                 parentId = parent.parentId
             }
