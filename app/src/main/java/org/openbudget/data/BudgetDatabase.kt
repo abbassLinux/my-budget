@@ -182,10 +182,10 @@ abstract class BudgetDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE transactions ADD COLUMN attachmentUri TEXT")
                 db.execSQL("ALTER TABLE transactions ADD COLUMN isRecurring INTEGER NOT NULL DEFAULT 0")
             }
-            val MIGRATION_2_3: Migration = object : Migration(2, 3) {
-                override fun migrate(db: SupportSQLiteDatabase) {
-                    db.execSQL("ALTER TABLE transactions ADD COLUMN transferId TEXT")
-                }
+        }
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN transferId TEXT")
             }
         }
     }
