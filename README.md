@@ -27,6 +27,8 @@ Requirements: JDK 17, Android SDK Platform 35, Android Build Tools 35.0.0.
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. A GitHub Actions workflow runs tests, builds the APK, and publishes it as a workflow artifact.
 
+The latest public release APK is also checked in at [`dist/app-debug.apk`](dist/app-debug.apk); GitHub Releases provide the same build as a downloadable asset.
+
 ## Architecture
 
 ```text
