@@ -28,7 +28,7 @@ class BackupServiceTest {
     fun csvRoundTripEscapesCommasAndNewlines() {
         val tx = TransactionEntity(
             id = 1, accountId = 2, kind = "INCOME", amountMinor = 590,
-            occurredAt = 20, note = "paid, then\nconfirmed"
+            occurredAt = 20, note = "paid, then\nconfirmed", transferId = "transfer-123"
         )
         assertEquals(tx, BackupService.parseCsv(BackupService.exportCsv(listOf(tx))).single())
     }

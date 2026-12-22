@@ -1,19 +1,20 @@
 # MyBudget
 
-Offline-first personal finance and project tracking for Android. The app stores data locally in SQLite through Room; it has no server, account system, cloud sync, AI, analytics SDK, or bank/SMS access.
+Offline-first personal finance and project tracking for Android. Records stay in local SQLite through Room; the app has no user accounts, cloud sync, AI, analytics SDK, bank/SMS access, or network permission.
 
-> **Status:** early MVP (0.1.0), not a complete finance product. The core money, project-tree, filtering, and backup-format services are implemented with tests. Several requested product features are not yet exposed or implemented; see [Current scope](#current-scope).
+> **Status:** 0.2.0, an actively developed open-source release. Includes multi-account local tracking, three-level projects, income/expense/transfers, categories and tags, filtering, summaries, backup/restore, and local reminders. It is not yet a regulated accounting product; see [Known limitations](#known-limitations).
 
 ## Features
 
-- Kotlin, Jetpack Compose, Material 3, Android 8.0+ (API 26+), English and Arabic resource sets with Android RTL support.
-- Local Room database with accounts/currencies, hierarchical projects and categories, transactions, tags (many-to-many), and dated exchange rates.
-- Integer minor-unit amounts and `BigDecimal` operations. Mixed-currency totals are rejected; a missing historical conversion rate is an explicit error.
-- Project tree validation for three levels, missing parents, inconsistent levels, and cycles.
-- Search/filter domain service with text scopes, amount/date/type/account/project/category/tag filters, AND/OR tags, attachment and recurrence flags.
-- Versioned JSON backup model and transaction CSV parser/exporter, including quoted CSV values and import duplicate preview.
-- Local daily reminder scheduling API and a home-screen expense summary widget.
-- Unit tests for money precision, missing exchange rates, filtering, and CSV/JSON round trips.
+- Kotlin, Jetpack Compose and Material 3, Android 8.0+ (API 26+), English and Arabic resource sets with native RTL layout. Android 12+ uses Material You dynamic colors.
+- Room persistence for multi-currency accounts, three-level projects and categories, transactions, many-to-many tags, and dated exchange rates.
+- Integer minor-unit amounts and `BigDecimal` operations. Currency-specific balances stay separate, cross-currency transfers require an explicit matching currency, and missing historical rates are never assumed to be 1:1.
+- Transfer pairs are recorded atomically and excluded from income/expense analytics while still adjusting each account balance.
+- Search by note, amount, project, category, tag, or account; filters for month/all time, type, account, project descendants, amount range, tag AND/OR, attachments, and recurring flags.
+- Dashboard with account selection, recent activity and seven-day chart; monthly comparisons, category/project/tag breakdowns; hierarchical project rollups.
+- Local JSON snapshot backup and restore, CSV transaction import/export, duplicate preview/skipping, and SAF file pickers.
+- User-controlled local daily reminder and an Android home-screen expense widget.
+- Unit tests for exact money, missing exchange rates, project-tree validation, filtering, and backup codecs.
 
 ## Build
 
@@ -32,17 +33,22 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. A GitHu
 app/src/main/java/org/openbudget/
   data/       Room entities, DAO, database, migrations, backup codecs
   domain/     exact money, project-tree validation, transaction filtering, reminders
+  ui/         Compose dashboard, activity, projects, accounts, insights, settings
   widget/     Android AppWidget provider
-  MainActivity.kt  Compose UI
+  MainActivity.kt  activity entry point
 ```
 
 The UI talks to the Room DAO using Kotlin Flows and coroutines. Domain services are independent of Android UI and are unit-testable. The database is local-only; no `INTERNET` permission is declared.
 
-## Current scope
+## Known limitations
 
-This initial release is not a claim that every requested product feature is complete. The UI currently supports quick income/expense entry and a basic overview/search. The domain supports transfers, but transfer entry and account/project/category/tag management screens are not yet present. The backup codec currently supports a full JSON data model, while CSV is transaction-focused; import preview is not yet a full transactional database-import wizard. Saved searches, richer charts and project roll-ups, recurring transaction automation, budget alerts, configurable reminder UI, biometric/app lock, and encrypted AES-GCM/Argon2id backup are not implemented yet. Do not rely on this MVP as the only copy of business-critical financial records.
+- Transfers currently require both accounts to use the same currency and decimal precision. The exchange-rate table and explicit conversion core are present, but there is no exchange-rate editor or converted cross-currency transfer UI.
+- Recurring is a searchable transaction flag, not an automatic schedule generator. Budgets, threshold alerts, and saved filter presets are not yet implemented.
+- JSON restore replaces the entire local database after preview. CSV is transaction-only, preserves the local account IDs, and does not import projects/categories/tags; use JSON for complete backup/restore.
+- Attachments are represented in the model and searchable, but there is no attachment picker. Biometric/app lock and encrypted password-protected backup (AES-GCM/Argon2id) are not yet implemented.
+- The insights screen currently provides monthly bars and ranked breakdowns; line, donut, and heatmap charts are future work.
 
-Currency rates must be explicitly provided by the user; no rate is fetched or assumed. The first launch creates a local USD cash account as a starter account.
+Currency rates must be explicitly entered in a future rate-management screen; no rate is fetched or assumed. A local USD cash account is created on first launch as a starter account and can be supplemented by additional accounts.
 
 ## Privacy and permissions
 

@@ -13,7 +13,7 @@ import org.openbudget.data.BudgetDatabase
 class BudgetApplication : Application() {
     val database: BudgetDatabase by lazy {
         Room.databaseBuilder(this, BudgetDatabase::class.java, "mybudget.db")
-            .addMigrations(BudgetDatabase.MIGRATION_1_2)
+            .addMigrations(BudgetDatabase.MIGRATION_1_2, BudgetDatabase.MIGRATION_2_3)
             .build()
     }
 

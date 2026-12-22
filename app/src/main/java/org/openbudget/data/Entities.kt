@@ -72,7 +72,8 @@ data class TransactionEntity(
     val categoryId: Long? = null,
     val exchangeRateToBase: String? = null,
     val attachmentUri: String? = null,
-    val isRecurring: Boolean = false
+    val isRecurring: Boolean = false,
+    val transferId: String? = null
 )
 
 @Serializable

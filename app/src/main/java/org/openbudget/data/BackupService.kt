@@ -29,22 +29,22 @@ object BackupService {
         val backup = json.decodeFromString<BackupData>(text)
         require(backup.formatVersion == 1) { "Unsupported backup format: ${backup.formatVersion}" }
         ProjectTree.validateTree(backup.projects)
-        val known = existing.map { it.accountId to it.occurredAt to it.amountMinor }.toSet()
+        val known = existing.mapTo(mutableSetOf()) { it.importKey() }
         val duplicates = backup.transactions.count { tx ->
-            (tx.accountId to tx.occurredAt to tx.amountMinor) in known
+            !known.add(tx.importKey())
         }
         return ImportPreview(backup, duplicates)
     }
 
     fun exportCsv(transactions: List<TransactionEntity>): String = buildString {
-        appendLine("id,account_id,kind,amount_minor,occurred_at,note,project_id,category_id,exchange_rate_to_base,attachment_uri,is_recurring")
+        appendLine("id,account_id,kind,amount_minor,occurred_at,note,project_id,category_id,exchange_rate_to_base,attachment_uri,is_recurring,transfer_id")
         transactions.forEach { tx ->
             appendLine(
                 listOf(
                     tx.id.toString(), tx.accountId.toString(), tx.kind, tx.amountMinor.toString(),
                     tx.occurredAt.toString(), tx.note, tx.projectId?.toString().orEmpty(),
                     tx.categoryId?.toString().orEmpty(), tx.exchangeRateToBase.orEmpty(),
-                    tx.attachmentUri.orEmpty(), tx.isRecurring.toString()
+                    tx.attachmentUri.orEmpty(), tx.isRecurring.toString(), tx.transferId.orEmpty()
                 ).joinToString(",") { csvCell(it) }
             )
         }
@@ -55,7 +55,7 @@ object BackupService {
         require(rows.isNotEmpty()) { "CSV is empty" }
         val expected = listOf(
             "id", "account_id", "kind", "amount_minor", "occurred_at", "note",
-            "project_id", "category_id", "exchange_rate_to_base", "attachment_uri", "is_recurring"
+            "project_id", "category_id", "exchange_rate_to_base", "attachment_uri", "is_recurring", "transfer_id"
         )
         require(rows.first() == expected) { "CSV header does not match the supported format" }
         return rows.drop(1).mapIndexed { index, row ->
@@ -71,7 +71,8 @@ object BackupService {
                 categoryId = row[7].toNullableLong(),
                 exchangeRateToBase = row[8].ifBlank { null },
                 attachmentUri = row[9].ifBlank { null },
-                isRecurring = row[10].toBooleanStrict()
+                isRecurring = row[10].toBooleanStrict(),
+                transferId = row[11].ifBlank { null }
             )
         }
     }
@@ -82,6 +83,9 @@ object BackupService {
         } else value
 
     private fun String.toNullableLong(): Long? = ifBlank { null }?.toLong()
+
+    private fun TransactionEntity.importKey(): String =
+        listOf(accountId, occurredAt, amountMinor, kind, note).joinToString("|")
 
     private fun parseCsvRows(text: String): List<List<String>> {
         val result = mutableListOf<List<String>>()

@@ -49,4 +49,13 @@ class TransactionSearchTest {
         )
         assertEquals(listOf(1L), result.map { it.id })
     }
+
+    @Test
+    fun filtersTransfersAsTheirOwnOperationKind() {
+        val result = TransactionSearch.filter(
+            records + records.first().copy(id = 3, kind = TransactionKind.TRANSFER),
+            TransactionFilter(kinds = setOf(TransactionKind.TRANSFER))
+        )
+        assertEquals(listOf(3L), result.map { it.id })
+    }
 }
