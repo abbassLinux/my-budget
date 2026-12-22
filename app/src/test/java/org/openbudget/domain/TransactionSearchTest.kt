@@ -34,19 +34,19 @@ class TransactionSearchTest {
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
             TransactionSearch.filter(records, TransactionFilter(minAmount = BigDecimal("9"), maxAmount = BigDecimal("1")))
         }
+    }
 
-        @Test
-        fun optionallyIncludesNestedProjects() {
-            val tree = listOf(
-                ProjectEntity(10, "Root", null, 1),
-                ProjectEntity(11, "Child", 10, 2),
-                ProjectEntity(12, "Leaf", 11, 3)
-            )
-            val result = TransactionSearch.filter(
-                listOf(records.first().copy(projectId = 12)),
-                TransactionFilter(projectIds = setOf(10), includeProjectDescendants = true, projects = tree)
-            )
-            assertEquals(listOf(1L), result.map { it.id })
-        }
+    @Test
+    fun optionallyIncludesNestedProjects() {
+        val tree = listOf(
+            ProjectEntity(10, "Root", null, 1),
+            ProjectEntity(11, "Child", 10, 2),
+            ProjectEntity(12, "Leaf", 11, 3)
+        )
+        val result = TransactionSearch.filter(
+            listOf(records.first().copy(projectId = 12)),
+            TransactionFilter(projectIds = setOf(10), includeProjectDescendants = true, projects = tree)
+        )
+        assertEquals(listOf(1L), result.map { it.id })
     }
 }
