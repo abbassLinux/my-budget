@@ -166,20 +166,20 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
                 scope.launch { snackbar.showSnackbar("Import failed: ${it.message ?: "invalid backup"}") }
             }
         }
-        val csvImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                runCatching {
-                    val csv = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("Unable to read selected CSV")
-                    val parsed = BackupService.parseCsv(csv)
-                    require(parsed.all { row -> accounts.any { it.id == row.accountId } }) {
-                        "CSV account IDs must match accounts already on this device. Use JSON for a complete restore."
-                    }
-                    parsed
-                }.onSuccess { csvPreview = it }
-                    .onFailure { scope.launch { snackbar.showSnackbar("CSV import failed: ${it.message}") } }
+    }
+    val csvImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val csv = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Unable to read selected CSV")
+                val parsed = BackupService.parseCsv(csv)
+                require(parsed.all { row -> accounts.any { it.id == row.accountId } }) {
+                    "CSV account IDs must match accounts already on this device. Use JSON for a complete restore."
+                }
+                parsed
+            }.onSuccess { csvPreview = it }
+                .onFailure { scope.launch { snackbar.showSnackbar("CSV import failed: ${it.message}") } }
             }
-        }
     }
     val jsonExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) exportJson(uri, contentResolver, dao, scope, snackbar)
