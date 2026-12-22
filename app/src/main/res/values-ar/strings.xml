@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">ميزانيتي</string>
+    <string name="dashboard">نظرة عامة</string>
+    <string name="transactions">العمليات</string>
+    <string name="income">دخل</string>
+    <string name="expense">مصروف</string>
+    <string name="add_transaction">إضافة عملية</string>
+    <string name="amount">المبلغ</string>
+    <string name="note">ملاحظة</string>
+    <string name="save">حفظ</string>
+    <string name="cancel">إلغاء</string>
+    <string name="search">ابحث في العمليات</string>
+    <string name="no_transactions">لا توجد عمليات بعد</string>
+    <string name="currency">العملة</string>
+    <string name="daily_reminder">خصص لحظة لتسجيل عمليات اليوم.</string>
+    <string name="today_expenses">مصروفات اليوم</string>
+</resources>

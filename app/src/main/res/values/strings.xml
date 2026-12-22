@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">MyBudget</string>
+    <string name="dashboard">Overview</string>
+    <string name="transactions">Transactions</string>
+    <string name="income">Income</string>
+    <string name="expense">Expense</string>
+    <string name="add_transaction">Add transaction</string>
+    <string name="amount">Amount</string>
+    <string name="note">Note</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="search">Search transactions</string>
+    <string name="no_transactions">No transactions yet</string>
+    <string name="currency">Currency</string>
+    <string name="daily_reminder">Take a moment to record today’s transactions.</string>
+    <string name="today_expenses">Today’s expenses</string>
+</resources>
