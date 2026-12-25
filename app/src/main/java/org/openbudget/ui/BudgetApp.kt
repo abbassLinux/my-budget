@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -40,6 +42,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
@@ -47,6 +51,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -62,7 +67,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,11 +81,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import org.openbudget.R
 import org.openbudget.data.AccountEntity
 import org.openbudget.data.BackupData
@@ -99,12 +113,16 @@ import org.openbudget.domain.TagMatch
 import org.openbudget.domain.TransactionFilter
 import org.openbudget.domain.TransactionKind
 import org.openbudget.domain.TransactionSearch
+import org.openbudget.domain.TransactionTags
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 private enum class Page(val label: Int) {
     HOME(R.string.dashboard), ACTIVITY(R.string.transactions), PROJECTS(R.string.projects),
@@ -274,15 +292,20 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
                 TopAppBar(
                     title = {
                         Column {
-                            Text("MY BUDGET", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             Text(stringResource(page.label), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { page = Page.SETTINGS }) {
+                            Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
                         }
                     }
                 )
             },
             bottomBar = {
                 NavigationBar {
-                    Page.entries.forEach { destination ->
+                    Page.entries.filterNot { it == Page.SETTINGS }.forEach { destination ->
                         val icon = when (destination) {
                             Page.HOME -> Icons.Filled.Home
                             Page.ACTIVITY -> Icons.Filled.ReceiptLong
@@ -388,7 +411,7 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
             categories = categories,
             tags = tags,
             onDismiss = { addTransaction = false },
-            onSave = { kind, accountId, destinationId, amount, note, projectId, categoryId, tagNames, recurring ->
+            onSave = { kind, accountId, destinationId, amount, occurredAt, note, projectId, categoryId, tagNames, recurring ->
                 scope.launch {
                     runCatching {
                         val account = accountMap[accountId] ?: error("Choose an account")
@@ -398,16 +421,16 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
                             require(account.currencyCode == destination.currencyCode) {
                                 "Cross-currency transfers need a recorded conversion rate; create two transactions instead."
                             }
-                            dao.addTransfer(accountId, destinationId, money.minorUnits, System.currentTimeMillis(), note.trim())
+                            dao.addTransfer(accountId, destinationId, money.minorUnits, occurredAt, note.trim())
                         } else {
                             val id = dao.addTransaction(
                                 TransactionEntity(
                                     accountId = accountId, kind = kind.name, amountMinor = money.minorUnits,
-                                    occurredAt = System.currentTimeMillis(), note = note.trim(),
+                                    occurredAt = occurredAt, note = note.trim(),
                                     projectId = projectId, categoryId = categoryId, isRecurring = recurring
                                 )
                             )
-                            tagNames.split(',').map(String::trim).filter(String::isNotBlank).distinct()
+                            TransactionTags.parse(tagNames, note)
                                 .forEach { name ->
                                     dao.addTag(TagEntity(name = name))
                                     dao.tagId(name)?.let { dao.linkTag(TransactionTagCrossRef(id, it)) }
@@ -1009,7 +1032,7 @@ private fun AccountsPage(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(account.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text("${account.currencyCode} · ${account.minorUnits} decimals", style = MaterialTheme.typography.bodySmall)
+                        Text(account.currencyCode, style = MaterialTheme.typography.bodySmall)
                     }
                     Text(formatAmount(BigDecimal.valueOf(total, account.minorUnits), account), fontWeight = FontWeight.Bold)
                 }
@@ -1244,16 +1267,18 @@ private fun TransactionCard(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun TransactionDialog(
     accounts: List<AccountEntity>,
     projects: List<ProjectEntity>,
     categories: List<CategoryEntity>,
     tags: List<TagEntity>,
     onDismiss: () -> Unit,
-    onSave: (TransactionKind, Long, Long, String, String, Long?, Long?, String, Boolean) -> Unit
+    onSave: (TransactionKind, Long, Long, String, Long, String, Long?, Long?, String, Boolean) -> Unit
 ) {
     var kind by remember { mutableStateOf(TransactionKind.EXPENSE) }
     var amount by remember { mutableStateOf("") }
+    var occurredAt by remember { mutableStateOf(System.currentTimeMillis()) }
     var note by remember { mutableStateOf("") }
     var accountId by remember { mutableStateOf(accounts.firstOrNull()?.id) }
     var destinationId by remember { mutableStateOf(accounts.firstOrNull { it.id != accountId }?.id) }
@@ -1261,77 +1286,137 @@ private fun TransactionDialog(
     var categoryId by remember { mutableStateOf<Long?>(null) }
     var tagNames by remember { mutableStateOf("") }
     var recurring by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
     val account = accounts.firstOrNull { it.id == accountId }
     val exactAmount = amount.toBigDecimalOrNull()?.let { value ->
         runCatching { Money.fromDecimal(value, account?.currencyCode ?: "USD", account?.minorUnits ?: 2) }.getOrNull()
     }
-    AlertDialog(
+    val amountFocusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        amountFocusRequester.requestFocus()
+        keyboard?.show()
+    }
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.add_transaction), fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    KindButton(stringResource(R.string.expense), kind == TransactionKind.EXPENSE) { kind = TransactionKind.EXPENSE }
-                    KindButton(stringResource(R.string.income), kind == TransactionKind.INCOME) { kind = TransactionKind.INCOME }
-                    KindButton(stringResource(R.string.transfer), kind == TransactionKind.TRANSFER) { kind = TransactionKind.TRANSFER }
-                }
-                SelectionField(
-                    label = stringResource(R.string.account),
-                    selected = accounts.firstOrNull { it.id == accountId }?.let { "${it.name} · ${it.currencyCode}" } ?: stringResource(R.string.choose_account),
-                    options = accounts.map { it.id to "${it.name} · ${it.currencyCode}" },
-                    onSelect = { accountId = it; if (destinationId == it) destinationId = accounts.firstOrNull { a -> a.id != it }?.id }
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().imePadding()) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.add_transaction), fontWeight = FontWeight.SemiBold) },
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cancel))
+                        }
+                    }
                 )
-                if (kind == TransactionKind.TRANSFER) {
-                    SelectionField(
-                        stringResource(R.string.destination_account),
-                        accounts.firstOrNull { it.id == destinationId }?.name ?: stringResource(R.string.choose_account),
-                        accounts.filter { it.id != accountId }.map { it.id to "${it.name} · ${it.currencyCode}" },
-                        { destinationId = it }
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        amount,
+                        { amount = it },
+                        modifier = Modifier.fillMaxWidth().focusRequester(amountFocusRequester),
+                        label = { Text("${stringResource(R.string.amount)} (${account?.currencyCode.orEmpty()})") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        KindButton(stringResource(R.string.expense), kind == TransactionKind.EXPENSE) { kind = TransactionKind.EXPENSE }
+                        KindButton(stringResource(R.string.income), kind == TransactionKind.INCOME) { kind = TransactionKind.INCOME }
+                        KindButton(stringResource(R.string.transfer), kind == TransactionKind.TRANSFER) { kind = TransactionKind.TRANSFER }
+                    }
+                    SelectionField(
+                        label = stringResource(R.string.account),
+                        selected = accounts.firstOrNull { it.id == accountId }?.let { "${it.name} · ${it.currencyCode}" } ?: stringResource(R.string.choose_account),
+                        options = accounts.map { it.id to "${it.name} · ${it.currencyCode}" },
+                        onSelect = { accountId = it; if (destinationId == it) destinationId = accounts.firstOrNull { a -> a.id != it }?.id }
+                    )
+                    if (kind == TransactionKind.TRANSFER) {
+                        SelectionField(
+                            stringResource(R.string.destination_account),
+                            accounts.firstOrNull { it.id == destinationId }?.name ?: stringResource(R.string.choose_account),
+                            accounts.filter { it.id != accountId }.map { it.id to "${it.name} · ${it.currencyCode}" },
+                            { destinationId = it }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("${stringResource(R.string.transaction_date)}: ${DateFormat(occurredAt)}")
+                    }
+                    OutlinedTextField(
+                        note,
+                        { note = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.note)) },
+                        singleLine = true
+                    )
+                    SelectionField(
+                        stringResource(R.string.project),
+                        projects.firstOrNull { it.id == projectId }?.name ?: stringResource(R.string.no_project),
+                        listOf(0L to stringResource(R.string.no_project)) + projects.map { it.id to "${"  ".repeat(it.level - 1)}${it.name}" },
+                        { projectId = it.takeIf { id -> id != 0L } }
+                    )
+                    SelectionField(
+                        stringResource(R.string.category),
+                        categories.firstOrNull { it.id == categoryId }?.name ?: stringResource(R.string.no_category),
+                        listOf(0L to stringResource(R.string.no_category)) + categories.filter { it.kind == kind.name }.map { it.id to it.name },
+                        { categoryId = it.takeIf { id -> id != 0L } }
+                    )
+                    OutlinedTextField(
+                        tagNames,
+                        { tagNames = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.tags_comma_separated)) },
+                        supportingText = {
+                            Text(if (tags.isEmpty()) stringResource(R.string.tags_create_hint) else tags.take(5).joinToString(", ") { it.name })
+                        }
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(recurring, { recurring = it })
+                        Text(stringResource(R.string.recurring))
+                    }
                 }
-                OutlinedTextField(
-                    amount, { amount = it }, modifier = Modifier.fillMaxWidth(),
-                    label = { Text("${stringResource(R.string.amount)} (${account?.currencyCode.orEmpty()})") },
-                    singleLine = true
-                )
-                OutlinedTextField(note, { note = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.note)) }, singleLine = true)
-                SelectionField(
-                    stringResource(R.string.project),
-                    projects.firstOrNull { it.id == projectId }?.name ?: stringResource(R.string.no_project),
-                    listOf(0L to stringResource(R.string.no_project)) + projects.map { it.id to "${"  ".repeat(it.level - 1)}${it.name}" },
-                    { projectId = it.takeIf { id -> id != 0L } }
-                )
-                SelectionField(
-                    stringResource(R.string.category),
-                    categories.firstOrNull { it.id == categoryId }?.name ?: stringResource(R.string.no_category),
-                    listOf(0L to stringResource(R.string.no_category)) + categories.filter { it.kind == kind.name }.map { it.id to it.name },
-                    { categoryId = it.takeIf { id -> id != 0L } }
-                )
-                OutlinedTextField(
-                    tagNames, { tagNames = it }, modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.tags_comma_separated)) },
-                    supportingText = { Text(if (tags.isEmpty()) stringResource(R.string.tags_create_hint) else tags.take(5).joinToString(", ") { it.name }) }
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(recurring, { recurring = it })
-                    Text(stringResource(R.string.recurring))
-                }
+                Button(
+                    enabled = account != null && exactAmount != null && exactAmount.minorUnits > 0 &&
+                        (kind != TransactionKind.TRANSFER || destinationId != null),
+                    onClick = {
+                        onSave(kind, accountId!!, destinationId ?: 0L, amount, occurredAt, note, projectId, categoryId, tagNames, recurring)
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
+                ) { Text(stringResource(R.string.save)) }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = account != null && exactAmount != null && exactAmount.minorUnits > 0 &&
-                    (kind != TransactionKind.TRANSFER || destinationId != null),
-                onClick = {
-                    onSave(kind, accountId!!, destinationId ?: 0L, amount, note, projectId, categoryId, tagNames, recurring)
-                }
-            ) { Text(stringResource(R.string.save)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
-    )
+        }
+    }
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = LocalDate.ofInstant(
+                java.time.Instant.ofEpochMilli(occurredAt),
+                ZoneOffset.UTC
+            ).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    datePickerState.selectedDateMillis?.let { selected ->
+                        occurredAt = LocalDate.ofInstant(java.time.Instant.ofEpochMilli(selected), ZoneOffset.UTC)
+                            .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    }
+                    showDatePicker = false
+                }) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 }
 
 @Composable
@@ -1480,7 +1565,6 @@ private fun SettingsPage(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.private_by_design), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

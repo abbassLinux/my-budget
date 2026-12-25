@@ -42,6 +42,10 @@ app/src/main/java/org/openbudget/
 
 The UI talks to the Room DAO using Kotlin Flows and coroutines. Domain services are independent of Android UI and are unit-testable. The database is local-only; no `INTERNET` permission is declared.
 
+### Adding a translation
+
+English in `app/src/main/res/values/strings.xml` is the fallback and source of truth for UI text. To add a language, create a matching `app/src/main/res/values-<language>/strings.xml` (for example `values-fr/strings.xml`) and translate each resource name from the English file without changing its name or format placeholders such as `%1$d`. Keep UI copy in string resources rather than hard-coding it in Kotlin; Android then selects the matching language and handles RTL for right-to-left locales.
+
 ## Known limitations
 
 - Transfers currently require both accounts to use the same currency and decimal precision. The exchange-rate table and explicit conversion core are present, but there is no exchange-rate editor or converted cross-currency transfer UI.

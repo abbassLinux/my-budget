@@ -6,6 +6,7 @@
     <string name="expense">مصروف</string>
     <string name="add_transaction">إضافة عملية</string>
     <string name="amount">المبلغ</string>
+    <string name="transaction_date">التاريخ</string>
     <string name="note">ملاحظة</string>
     <string name="save">حفظ</string>
     <string name="cancel">إلغاء</string>
