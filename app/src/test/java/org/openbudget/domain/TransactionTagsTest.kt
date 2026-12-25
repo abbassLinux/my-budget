@@ -15,7 +15,7 @@ class TransactionTagsTest {
     @Test
     fun removesDuplicatesWithoutChangingFirstSpelling() {
         assertEquals(
-            listOf("Fuel", "home"),
+            listOf("Fuel", "HOME"),
             TransactionTags.parse("Fuel, fuel", "Refill #HOME #home")
         )
     }
