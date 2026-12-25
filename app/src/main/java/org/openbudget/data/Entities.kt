@@ -30,7 +30,12 @@ data class ProjectEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val parentId: Long? = null,
-    val level: Int
+    val level: Int,
+    val budgetMinor: Long? = null,
+    val currencyCode: String = "USD",
+    val color: String = "#6750A4",
+    val status: String = "IN_PROGRESS",
+    val agreedAmountMinor: Long? = null
 )
 
 @Serializable
@@ -48,7 +53,9 @@ data class CategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val kind: String,
-    val parentId: Long? = null
+    val parentId: Long? = null,
+    val icon: String = "category",
+    val color: String = "#6750A4"
 )
 
 @Serializable
@@ -102,4 +109,63 @@ data class ExchangeRateEntity(
     val toCurrency: String,
     val effectiveAt: Long,
     val rate: String
+)
+
+@Serializable
+@Entity(
+    tableName = "budgets",
+    foreignKeys = [
+        ForeignKey(entity = CategoryEntity::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index("categoryId")]
+)
+data class BudgetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val categoryId: Long,
+    val yearMonth: String,
+    val amountMinor: Long,
+    val alertAtPercent: Int = 80
+)
+
+@Serializable
+@Entity(tableName = "recurring_schedules")
+data class RecurringScheduleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val accountId: Long,
+    val kind: String,
+    val amountMinor: Long,
+    val startAt: Long,
+    val nextAt: Long,
+    val intervalDays: Int,
+    val forever: Boolean = false,
+    val endAt: Long? = null,
+    val categoryId: Long? = null,
+    val note: String = ""
+)
+
+@Serializable
+@Entity(tableName = "debts")
+data class DebtEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val principalMinor: Long,
+    val paidMinor: Long = 0,
+    val currencyCode: String,
+    val annualRatePercent: Double = 0.0,
+    val dueAt: Long? = null,
+    val isOwedToMe: Boolean = false,
+    val note: String = ""
+)
+
+@Serializable
+@Entity(tableName = "savings_goals")
+data class SavingsGoalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val targetMinor: Long,
+    val savedMinor: Long = 0,
+    val currencyCode: String,
+    val targetAt: Long? = null,
+    val note: String = ""
 )

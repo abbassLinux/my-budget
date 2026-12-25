@@ -49,6 +49,13 @@ class BudgetWidgetProvider : AppWidgetProvider() {
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
                     views.setOnClickPendingIntent(R.id.widget_root, open)
+                    val addExpense = PendingIntent.getActivity(
+                        context,
+                        id + 100000,
+                        Intent(context, MainActivity::class.java).putExtra("open_add_transaction", true),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    views.setOnClickPendingIntent(R.id.widget_add_expense, addExpense)
                     manager.updateAppWidget(id, views)
                 }
             } finally {

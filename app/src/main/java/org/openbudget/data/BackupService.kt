@@ -8,14 +8,18 @@ import org.openbudget.domain.ProjectTree
 
 @Serializable
 data class BackupData(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val accounts: List<AccountEntity>,
     val projects: List<ProjectEntity>,
     val categories: List<CategoryEntity>,
     val tags: List<TagEntity>,
     val transactions: List<TransactionEntity>,
     val transactionTags: List<TransactionTagCrossRef>,
-    val exchangeRates: List<ExchangeRateEntity>
+    val exchangeRates: List<ExchangeRateEntity>,
+    val budgets: List<BudgetEntity> = emptyList(),
+    val recurringSchedules: List<RecurringScheduleEntity> = emptyList(),
+    val debts: List<DebtEntity> = emptyList(),
+    val savingsGoals: List<SavingsGoalEntity> = emptyList()
 )
 
 data class ImportPreview(val backup: BackupData, val duplicateTransactionCount: Int)
@@ -27,7 +31,7 @@ object BackupService {
 
     fun previewJson(text: String, existing: List<TransactionEntity>): ImportPreview {
         val backup = json.decodeFromString<BackupData>(text)
-        require(backup.formatVersion == 1) { "Unsupported backup format: ${backup.formatVersion}" }
+        require(backup.formatVersion in 1..2) { "Unsupported backup format: ${backup.formatVersion}" }
         ProjectTree.validateTree(backup.projects)
         val known = existing.mapTo(mutableSetOf()) { it.importKey() }
         val duplicates = backup.transactions.count { tx ->

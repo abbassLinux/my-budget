@@ -104,6 +104,10 @@ import org.openbudget.data.ProjectEntity
 import org.openbudget.data.TagEntity
 import org.openbudget.data.TransactionEntity
 import org.openbudget.data.TransactionTagCrossRef
+import org.openbudget.data.BudgetEntity
+import org.openbudget.data.RecurringScheduleEntity
+import org.openbudget.data.DebtEntity
+import org.openbudget.data.SavingsGoalEntity
 import org.openbudget.domain.Money
 import org.openbudget.domain.ProjectTree
 import org.openbudget.domain.Reminder
@@ -114,6 +118,7 @@ import org.openbudget.domain.TransactionFilter
 import org.openbudget.domain.TransactionKind
 import org.openbudget.domain.TransactionSearch
 import org.openbudget.domain.TransactionTags
+import org.openbudget.domain.CurrencyService
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.text.NumberFormat
@@ -131,9 +136,19 @@ private enum class Page(val label: Int) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
+fun BudgetApp(
+    dao: BudgetDao,
+    contentResolver: ContentResolver,
+    initialAddTransaction: Boolean = false
+) {
     val context = LocalContext.current
-    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val preferences = remember { context.getSharedPreferences("preferences", android.content.Context.MODE_PRIVATE) }
+    val themeMode = remember { preferences.getString("theme_mode", "system") }
+    val isDark = when (themeMode) {
+        "light" -> false
+        "dark" -> true
+        else -> androidx.compose.foundation.isSystemInDarkTheme()
+    }
     val scheme = if (android.os.Build.VERSION.SDK_INT >= 31) {
         if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else MaterialTheme.colorScheme
@@ -143,13 +158,22 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
     val categories by dao.categories().collectAsState(initial = emptyList())
     val tags by dao.tags().collectAsState(initial = emptyList())
     val tagLinks by dao.transactionTags().collectAsState(initial = emptyList())
+    val budgets by dao.budgets().collectAsState(initial = emptyList())
+    val recurringSchedules by dao.recurringSchedules().collectAsState(initial = emptyList())
+    val debts by dao.debts().collectAsState(initial = emptyList())
+    val savingsGoals by dao.savingsGoals().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var page by remember { mutableStateOf(Page.HOME) }
-    var addTransaction by remember { mutableStateOf(false) }
+    var addTransaction by remember { mutableStateOf(initialAddTransaction) }
     var addAccount by remember { mutableStateOf(false) }
     var addProject by remember { mutableStateOf(false) }
     var addCategory by remember { mutableStateOf(false) }
+    var addBudget by remember { mutableStateOf(false) }
+    var addRecurring by remember { mutableStateOf(false) }
+    var addDebt by remember { mutableStateOf(false) }
+    var addGoal by remember { mutableStateOf(false) }
+    var showInterestCalculator by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectedAccountId by remember { mutableStateOf<Long?>(null) }
     var selectedProjectIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -165,7 +189,7 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
     var recurringOnly by remember { mutableStateOf(false) }
     var backupPreview by remember { mutableStateOf<ImportPreview?>(null) }
     var csvPreview by remember { mutableStateOf<List<TransactionEntity>?>(null) }
-    val selectedAccount = accounts.firstOrNull { it.id == selectedAccountId } ?: accounts.firstOrNull()
+    val selectedAccount = accounts.firstOrNull { it.id == selectedAccountId }
     val accountMap = remember(accounts) { accounts.associateBy { it.id } }
     val projectMap = remember(projects) { projects.associateBy { it.id } }
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
@@ -389,7 +413,8 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
                 )
                 Page.INSIGHTS -> InsightsPage(
                     Modifier.padding(padding), transactions, accounts, selectedAccount, projects,
-                    categories, tags, linksByTransaction, projectMap, categoryMap
+                    categories, tags, linksByTransaction, projectMap, categoryMap,
+                    onAccount = { selectedAccountId = it }
                 )
                 Page.SETTINGS -> SettingsPage(
                     Modifier.padding(padding),
@@ -398,7 +423,33 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
                     onImport = { importPicker.launch(arrayOf("application/json", "text/*")) },
                     onImportCsv = { csvImportPicker.launch(arrayOf("text/csv", "text/comma-separated-values", "text/*")) },
                     transactionCount = transactions.size,
-                    accountCount = accounts.size
+                    accountCount = accounts.size,
+                    onAddBudget = { addBudget = true },
+                    onAddRecurring = { addRecurring = true },
+                    onAddDebt = { addDebt = true },
+                    onAddGoal = { addGoal = true },
+                    onOpenCalculator = { showInterestCalculator = true },
+                    onRefreshRates = { baseCurrency ->
+                        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                val unique = accounts.map { it.currencyCode }.distinct()
+                                unique.forEach { from ->
+                                    val rate = CurrencyService.fetchRate(from, baseCurrency)
+                                    if (rate != null) {
+                                        dao.saveExchangeRate(
+                                            org.openbudget.data.ExchangeRateEntity(
+                                                fromCurrency = from,
+                                                toCurrency = baseCurrency,
+                                                effectiveAt = System.currentTimeMillis(),
+                                                rate = rate.toPlainString()
+                                            )
+                                        )
+                                    }
+                                }
+                            }.onSuccess { snackbar.showSnackbar("Exchange rates updated") }
+                                .onFailure { snackbar.showSnackbar("Could not update rates: ${it.message}") }
+                        }
+                    }
                 )
             }
         }
@@ -418,10 +469,29 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
                         val money = Money.fromDecimal(BigDecimal(amount), account.currencyCode, account.minorUnits)
                         if (kind == TransactionKind.TRANSFER) {
                             val destination = accountMap[destinationId] ?: error("Choose a destination")
-                            require(account.currencyCode == destination.currencyCode) {
-                                "Cross-currency transfers need a recorded conversion rate; create two transactions instead."
+                            if (account.currencyCode == destination.currencyCode &&
+                                account.minorUnits == destination.minorUnits
+                            ) {
+                                dao.addTransfer(accountId, destinationId, money.minorUnits, occurredAt, note.trim())
+                            } else {
+                                val rateEntity = dao.exchangeRateAt(account.currencyCode, destination.currencyCode, occurredAt)
+                                require(rateEntity != null) {
+                                    "Update exchange rates before a cross-currency transfer"
+                                }
+                                val converted = money.decimal()
+                                    .multiply(BigDecimal(rateEntity.rate))
+                                    .setScale(destination.minorUnits, java.math.RoundingMode.HALF_UP)
+                                    .movePointRight(destination.minorUnits)
+                                    .longValueExact()
+                                dao.addCrossCurrencyTransfer(
+                                    accountId,
+                                    destinationId,
+                                    money.minorUnits,
+                                    converted,
+                                    occurredAt,
+                                    note.trim()
+                                )
                             }
-                            dao.addTransfer(accountId, destinationId, money.minorUnits, occurredAt, note.trim())
                         } else {
                             val id = dao.addTransaction(
                                 TransactionEntity(
@@ -461,12 +531,23 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
         ProjectDialog(
             projects = projects,
             onDismiss = { addProject = false },
-            onSave = { name, parentId ->
+            onSave = { name, parentId, budgetMinor, currencyCode, color, status, agreedMinor ->
                 scope.launch {
                     runCatching {
                         ProjectTree.validateNew(name, parentId, projects)
                         val level = projects.firstOrNull { it.id == parentId }?.level?.plus(1) ?: 1
-                        dao.addProject(ProjectEntity(name = name.trim(), parentId = parentId, level = level))
+                        dao.addProject(
+                            ProjectEntity(
+                                name = name.trim(),
+                                parentId = parentId,
+                                level = level,
+                                budgetMinor = budgetMinor,
+                                currencyCode = currencyCode,
+                                color = color,
+                                status = status,
+                                agreedAmountMinor = agreedMinor
+                            )
+                        )
                     }.onSuccess { addProject = false }
                         .onFailure { snackbar.showSnackbar("Could not save project: ${it.message}") }
                 }
@@ -477,14 +558,114 @@ fun BudgetApp(dao: BudgetDao, contentResolver: ContentResolver) {
         CategoryDialog(
             categories = categories,
             onDismiss = { addCategory = false },
-            onSave = { name, kind, parentId ->
+            onSave = { name, kind, parentId, icon, color ->
                 scope.launch {
-                    runCatching { dao.addCategory(CategoryEntity(name = name.trim(), kind = kind, parentId = parentId)) }
+                    runCatching {
+                        dao.addCategory(
+                            CategoryEntity(
+                                name = name.trim(),
+                                kind = kind,
+                                parentId = parentId,
+                                icon = icon,
+                                color = color
+                            )
+                        )
+                    }
                         .onSuccess { addCategory = false }
                         .onFailure { snackbar.showSnackbar("Could not save category: ${it.message}") }
                 }
             }
         )
+    }
+    if (addBudget) {
+        BudgetDialog(
+            categories = categories,
+            onDismiss = { addBudget = false },
+            onSave = { categoryId, yearMonth, amountMinor, alertPercent ->
+                scope.launch {
+                    dao.addBudget(
+                        BudgetEntity(
+                            categoryId = categoryId,
+                            yearMonth = yearMonth,
+                            amountMinor = amountMinor,
+                            alertAtPercent = alertPercent
+                        )
+                    )
+                    addBudget = false
+                }
+            }
+        )
+    }
+    if (addRecurring) {
+        RecurringDialog(
+            accounts = accounts,
+            categories = categories,
+            onDismiss = { addRecurring = false },
+            onSave = { name, accountId, kind, amountMinor, intervalDays, forever, endAt, categoryId, note ->
+                scope.launch {
+                    val now = System.currentTimeMillis()
+                    dao.addRecurringSchedule(
+                        RecurringScheduleEntity(
+                            name = name,
+                            accountId = accountId,
+                            kind = kind,
+                            amountMinor = amountMinor,
+                            startAt = now,
+                            nextAt = now,
+                            intervalDays = intervalDays,
+                            forever = forever,
+                            endAt = endAt,
+                            categoryId = categoryId,
+                            note = note
+                        )
+                    )
+                    addRecurring = false
+                }
+            }
+        )
+    }
+    if (addDebt) {
+        DebtDialog(
+            onDismiss = { addDebt = false },
+            onSave = { name, principalMinor, paidMinor, currency, rate, owedToMe, note ->
+                scope.launch {
+                    dao.addDebt(
+                        DebtEntity(
+                            name = name,
+                            principalMinor = principalMinor,
+                            paidMinor = paidMinor,
+                            currencyCode = currency,
+                            annualRatePercent = rate,
+                            isOwedToMe = owedToMe,
+                            note = note
+                        )
+                    )
+                    addDebt = false
+                }
+            }
+        )
+    }
+    if (addGoal) {
+        SavingsGoalDialog(
+            onDismiss = { addGoal = false },
+            onSave = { name, targetMinor, savedMinor, currency, note ->
+                scope.launch {
+                    dao.addSavingsGoal(
+                        SavingsGoalEntity(
+                            name = name,
+                            targetMinor = targetMinor,
+                            savedMinor = savedMinor,
+                            currencyCode = currency,
+                            note = note
+                        )
+                    )
+                    addGoal = false
+                }
+            }
+        )
+    }
+    if (showInterestCalculator) {
+        InterestCalculatorDialog(onDismiss = { showInterestCalculator = false })
     }
     backupPreview?.let { preview ->
         val backup = preview.backup
@@ -555,7 +736,7 @@ private fun HomePage(
     categories: List<CategoryEntity>,
     tags: List<TagEntity>,
     links: Map<Long, List<TransactionTagCrossRef>>,
-    onAccount: (Long) -> Unit,
+    onAccount: (Long?) -> Unit,
     onAdd: () -> Unit,
     onSeeActivity: () -> Unit,
     projectMap: Map<Long, ProjectEntity>,
@@ -566,10 +747,10 @@ private fun HomePage(
         java.time.Instant.ofEpochMilli(tx.occurredAt).atZone(java.time.ZoneId.systemDefault())
             .toLocalDate().let { it.year == currentMonth.year && it.month == currentMonth.month }
     }
-    val forAccount = monthTx.filter { it.accountId == selectedAccount?.id }
+    val forAccount = monthTx.filter { selectedAccount == null || it.accountId == selectedAccount.id }
     val income = forAccount.filter { it.kind == "INCOME" && it.transferId == null }.sumOf { it.amountMinor }
     val expense = forAccount.filter { it.kind == "EXPENSE" && it.transferId == null }.sumOf { it.amountMinor }
-    val balance = transactions.filter { it.accountId == selectedAccount?.id }.sumOf {
+    val balance = transactions.filter { selectedAccount == null || it.accountId == selectedAccount.id }.sumOf {
         when (it.kind) { "INCOME" -> it.amountMinor; "EXPENSE" -> -it.amountMinor; else -> 0L }
     }
     val incomeAmount = BigDecimal.valueOf(income, selectedAccount?.minorUnits ?: 2)
@@ -657,7 +838,7 @@ private fun BalanceCard(
     selectedAccount: AccountEntity?,
     accounts: List<AccountEntity>,
     balance: BigDecimal,
-    onAccount: (Long) -> Unit
+    onAccount: (Long?) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     ElevatedCard(
@@ -669,8 +850,12 @@ private fun BalanceCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.total_balance), style = MaterialTheme.typography.titleMedium)
                 Box {
-                    AssistChip(onClick = { expanded = true }, label = { Text(selectedAccount?.name ?: stringResource(R.string.no_accounts)) })
+                    AssistChip(onClick = { expanded = true }, label = { Text(selectedAccount?.name ?: stringResource(R.string.all_accounts)) })
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.all_accounts)) },
+                            onClick = { onAccount(null); expanded = false }
+                        )
                         accounts.forEach { account ->
                             DropdownMenuItem(
                                 text = { Text("${account.name} · ${account.currencyCode}") },
@@ -684,7 +869,8 @@ private fun BalanceCard(
                 formatAmount(balance, selectedAccount),
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
+                color = if (balance.signum() < 0) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onPrimaryContainer
             )
             Text(
                 stringResource(R.string.this_month),
@@ -1069,9 +1255,10 @@ private fun InsightsPage(
     tags: List<TagEntity>,
     links: Map<Long, List<TransactionTagCrossRef>>,
     projectMap: Map<Long, ProjectEntity>,
-    categoryMap: Map<Long, CategoryEntity>
+    categoryMap: Map<Long, CategoryEntity>,
+    onAccount: (Long?) -> Unit
 ) {
-    val scoped = transactions.filter { it.accountId == account?.id }
+    val scoped = if (account == null) transactions else transactions.filter { it.accountId == account.id }
     val income = scoped.filter { it.kind == "INCOME" && it.transferId == null }.sumOf { it.amountMinor }
     val expense = scoped.filter { it.kind == "EXPENSE" && it.transferId == null }.sumOf { it.amountMinor }
     val uncategorized = stringResource(R.string.uncategorized)
@@ -1100,6 +1287,27 @@ private fun InsightsPage(
             Column {
                 Text(stringResource(R.string.insights_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(stringResource(R.string.insights_subtitle), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        item {
+            var accountExpanded by remember { mutableStateOf(false) }
+            Box {
+                AssistChip(
+                    onClick = { accountExpanded = true },
+                    label = { Text(account?.name ?: stringResource(R.string.all_accounts)) }
+                )
+                DropdownMenu(expanded = accountExpanded, onDismissRequest = { accountExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.all_accounts)) },
+                        onClick = { onAccount(null); accountExpanded = false }
+                    )
+                    accounts.forEach { item ->
+                        DropdownMenuItem(
+                            text = { Text("${item.name} · ${item.currencyCode}") },
+                            onClick = { onAccount(item.id); accountExpanded = false }
+                        )
+                    }
+                }
             }
         }
         item {
@@ -1139,7 +1347,7 @@ private fun MonthlyBars(transactions: List<TransactionEntity>, account: AccountE
         val monthTx = transactions.filter {
             java.time.Instant.ofEpochMilli(it.occurredAt).atZone(java.time.ZoneId.systemDefault())
                 .toLocalDate().let { date -> date.year == month.year && date.month == month.month } &&
-                it.accountId == account?.id
+                (account == null || it.accountId == account.id)
         }
         month.month.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()) to
             (monthTx.filter { it.kind == "INCOME" }.sumOf { it.amountMinor }.toFloat() to
@@ -1448,13 +1656,30 @@ private fun AccountDialog(onDismiss: () -> Unit, onSave: (String, String, Int) -
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("USD") }
     var decimals by remember { mutableStateOf("2") }
+    val currencies = listOf("USD","EUR","GBP","SAR","AED","TND","DZD","MAD","KWD","JPY","INR","CAD","AUD","CNY")
+    var currencyExpanded by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.new_account)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.account_name)) }, singleLine = true)
-                OutlinedTextField(code, { code = it.uppercase() }, label = { Text(stringResource(R.string.currency_code)) }, singleLine = true)
+                Box {
+                    OutlinedButton(onClick = { currencyExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(stringResource(R.string.currency))
+                            Text(code, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    DropdownMenu(expanded = currencyExpanded, onDismissRequest = { currencyExpanded = false }) {
+                        currencies.forEach { currency ->
+                            DropdownMenuItem(
+                                text = { Text(currency) },
+                                onClick = { code = currency; currencyExpanded = false }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(decimals, { decimals = it }, label = { Text(stringResource(R.string.decimal_places)) }, singleLine = true)
             }
         },
@@ -1464,9 +1689,18 @@ private fun AccountDialog(onDismiss: () -> Unit, onSave: (String, String, Int) -
 }
 
 @Composable
-private fun ProjectDialog(projects: List<ProjectEntity>, onDismiss: () -> Unit, onSave: (String, Long?) -> Unit) {
+private fun ProjectDialog(
+    projects: List<ProjectEntity>,
+    onDismiss: () -> Unit,
+    onSave: (String, Long?, Long?, String, String, String, Long?) -> Unit
+) {
     var name by remember { mutableStateOf("") }
     var parentId by remember { mutableStateOf<Long?>(null) }
+    var budget by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf("USD") }
+    var color by remember { mutableStateOf("#6750A4") }
+    var status by remember { mutableStateOf("IN_PROGRESS") }
+    var agreed by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.new_project)) },
@@ -1479,9 +1713,35 @@ private fun ProjectDialog(projects: List<ProjectEntity>, onDismiss: () -> Unit, 
                     listOf(0L to stringResource(R.string.top_level)) + projects.filter { it.level < 3 }.map { it.id to "${"  ".repeat(it.level - 1)}${it.name}" },
                     { parentId = it.takeIf { id -> id != 0L } }
                 )
+                OutlinedTextField(budget, { budget = it }, label = { Text(stringResource(R.string.project_budget)) }, singleLine = true)
+                OutlinedTextField(currency, { currency = it.uppercase() }, label = { Text(stringResource(R.string.currency_code)) }, singleLine = true)
+                OutlinedTextField(agreed, { agreed = it }, label = { Text(stringResource(R.string.agreed_amount)) }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("#6750A4","#386A20","#B3261E","#00639B").forEach { item ->
+                        Surface(
+                            Modifier.size(32.dp).clip(CircleShape).clickable { color = item },
+                            color = androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(item)),
+                            shape = CircleShape
+                        ) {}
+                    }
+                }
+                Text("${stringResource(R.string.project_status)}: $status", style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name, parentId) }) { Text(stringResource(R.string.save)) } },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = {
+                    val budgetMinor = runCatching {
+                        budget.takeIf(String::isNotBlank)?.toBigDecimal()?.movePointRight(2)?.longValueExact()
+                    }.getOrNull()
+                    val agreedMinor = runCatching {
+                        agreed.takeIf(String::isNotBlank)?.toBigDecimal()?.movePointRight(2)?.longValueExact()
+                    }.getOrNull()
+                    onSave(name, parentId, budgetMinor, currency, color, status, agreedMinor)
+                }
+            ) { Text(stringResource(R.string.save)) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
     )
 }
@@ -1490,11 +1750,13 @@ private fun ProjectDialog(projects: List<ProjectEntity>, onDismiss: () -> Unit, 
 private fun CategoryDialog(
     categories: List<CategoryEntity>,
     onDismiss: () -> Unit,
-    onSave: (String, String, Long?) -> Unit
+    onSave: (String, String, Long?, String, String) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("EXPENSE") }
     var parentId by remember { mutableStateOf<Long?>(null) }
+    var color by remember { mutableStateOf("#6750A4") }
+    var icon by remember { mutableStateOf("category") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.new_category)) },
@@ -1513,10 +1775,239 @@ private fun CategoryDialog(
                         categories.filter { it.kind == kind && it.parentId == null }.map { it.id to it.name },
                     { parentId = it.takeIf { id -> id != 0L } }
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("category","restaurant","car","home","shopping","health").forEach { item ->
+                        FilterPill(item, icon == item) { icon = item }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("#6750A4","#386A20","#B3261E","#00639B").forEach { item ->
+                        Surface(
+                            Modifier.size(32.dp).clip(CircleShape).clickable { color = item },
+                            color = androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(item)),
+                            shape = CircleShape
+                        ) {}
+                    }
+                }
             }
         },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name, kind, parentId) }) { Text(stringResource(R.string.save)) } },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name, kind, parentId, icon, color) }) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+}
+
+@Composable
+private fun BudgetDialog(
+    categories: List<CategoryEntity>,
+    onDismiss: () -> Unit,
+    onSave: (Long, String, Long, Int) -> Unit
+) {
+    var categoryId by remember { mutableStateOf(categories.firstOrNull()?.id) }
+    var yearMonth by remember {
+        mutableStateOf(java.time.YearMonth.now().toString())
+    }
+    var amount by remember { mutableStateOf("") }
+    var alertPercent by remember { mutableStateOf("80") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.monthly_budgets)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectionField(
+                    stringResource(R.string.category),
+                    categories.firstOrNull { it.id == categoryId }?.name ?: stringResource(R.string.choose_category),
+                    categories.map { it.id to it.name },
+                    { categoryId = it }
+                )
+                OutlinedTextField(yearMonth, { yearMonth = it }, label = { Text("YYYY-MM") }, singleLine = true)
+                OutlinedTextField(amount, { amount = it }, label = { Text(stringResource(R.string.amount)) }, singleLine = true)
+                OutlinedTextField(alertPercent, { alertPercent = it }, label = { Text(stringResource(R.string.alert_percent)) }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = categoryId != null && yearMonth.matches(Regex("\\d{4}-\\d{2}")) &&
+                    amount.toBigDecimalOrNull() != null,
+                onClick = {
+                    val minor = runCatching {
+                        amount.toBigDecimal().movePointRight(2).longValueExact()
+                    }.getOrNull()
+                    if (minor != null) {
+                        onSave(categoryId!!, yearMonth, minor, alertPercent.toIntOrNull()?.coerceIn(1, 100) ?: 80)
+                    }
+                }
+            ) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+}
+
+@Composable
+private fun RecurringDialog(
+    accounts: List<AccountEntity>,
+    categories: List<CategoryEntity>,
+    onDismiss: () -> Unit,
+    onSave: (String, Long, String, Long, Int, Boolean, Long?, Long?, String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var accountId by remember { mutableStateOf(accounts.firstOrNull()?.id) }
+    var categoryId by remember { mutableStateOf<Long?>(null) }
+    var kind by remember { mutableStateOf("EXPENSE") }
+    var amount by remember { mutableStateOf("") }
+    var interval by remember { mutableStateOf("30") }
+    var forever by remember { mutableStateOf(true) }
+    var note by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.recurring_items)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.name)) }, singleLine = true)
+                SelectionField(
+                    stringResource(R.string.account),
+                    accounts.firstOrNull { it.id == accountId }?.name ?: stringResource(R.string.choose_account),
+                    accounts.map { it.id to it.name },
+                    { accountId = it }
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KindButton(stringResource(R.string.expense), kind == "EXPENSE") { kind = "EXPENSE" }
+                    KindButton(stringResource(R.string.income), kind == "INCOME") { kind = "INCOME" }
+                }
+                OutlinedTextField(amount, { amount = it }, label = { Text(stringResource(R.string.amount)) }, singleLine = true)
+                OutlinedTextField(interval, { interval = it }, label = { Text(stringResource(R.string.repeat_every_days)) }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(forever, { forever = it })
+                    Text(stringResource(R.string.repeat_forever))
+                }
+                OutlinedTextField(note, { note = it }, label = { Text(stringResource(R.string.note)) }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && accountId != null &&
+                    amount.toBigDecimalOrNull() != null && interval.toIntOrNull() != null,
+                onClick = {
+                    val minor = runCatching { amount.toBigDecimal().movePointRight(
+                        accounts.firstOrNull { it.id == accountId }?.minorUnits ?: 2
+                    ).longValueExact() }.getOrNull()
+                    if (minor != null) onSave(
+                        name,
+                        accountId!!,
+                        kind,
+                        minor,
+                        interval.toInt(),
+                        forever,
+                        null,
+                        categoryId,
+                        note
+                    )
+                }
+            ) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+}
+
+@Composable
+private fun DebtDialog(
+    onDismiss: () -> Unit,
+    onSave: (String, Long, Long, String, Double, Boolean, String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var principal by remember { mutableStateOf("") }
+    var paid by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf("USD") }
+    var rate by remember { mutableStateOf("0") }
+    var owedToMe by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.debt_tracker)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.name)) }, singleLine = true)
+                OutlinedTextField(principal, { principal = it }, label = { Text(stringResource(R.string.principal_amount)) }, singleLine = true)
+                OutlinedTextField(paid, { paid = it }, label = { Text(stringResource(R.string.paid_amount)) }, singleLine = true)
+                OutlinedTextField(currency, { currency = it.uppercase() }, label = { Text(stringResource(R.string.currency_code)) }, singleLine = true)
+                OutlinedTextField(rate, { rate = it }, label = { Text(stringResource(R.string.annual_interest_percent)) }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(owedToMe, { owedToMe = it })
+                    Text(stringResource(R.string.owed_to_me))
+                }
+                OutlinedTextField(note, { note = it }, label = { Text(stringResource(R.string.note)) }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && principal.toBigDecimalOrNull() != null,
+                onClick = {
+                    val principalMinor = runCatching { principal.toBigDecimal().movePointRight(2).longValueExact() }.getOrNull()
+                    val paidMinor = runCatching { paid.toBigDecimalOrNull()?.movePointRight(2)?.longValueExact() ?: 0L }.getOrElse { 0L }
+                    if (principalMinor != null) onSave(name, principalMinor, paidMinor, currency, rate.toDoubleOrNull() ?: 0.0, owedToMe, note)
+                }
+            ) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+}
+
+@Composable
+private fun SavingsGoalDialog(
+    onDismiss: () -> Unit,
+    onSave: (String, Long, Long, String, String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf("") }
+    var saved by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf("USD") }
+    var note by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.savings_goals)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.name)) }, singleLine = true)
+                OutlinedTextField(target, { target = it }, label = { Text(stringResource(R.string.target_amount)) }, singleLine = true)
+                OutlinedTextField(saved, { saved = it }, label = { Text(stringResource(R.string.saved_amount)) }, singleLine = true)
+                OutlinedTextField(currency, { currency = it.uppercase() }, label = { Text(stringResource(R.string.currency_code)) }, singleLine = true)
+                OutlinedTextField(note, { note = it }, label = { Text(stringResource(R.string.note)) }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && target.toBigDecimalOrNull() != null,
+                onClick = {
+                    val targetMinor = runCatching { target.toBigDecimal().movePointRight(2).longValueExact() }.getOrNull()
+                    val savedMinor = runCatching { saved.toBigDecimalOrNull()?.movePointRight(2)?.longValueExact() ?: 0L }.getOrElse { 0L }
+                    if (targetMinor != null) onSave(name, targetMinor, savedMinor, currency, note)
+                }
+            ) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+}
+
+@Composable
+private fun InterestCalculatorDialog(onDismiss: () -> Unit) {
+    var principal by remember { mutableStateOf("") }
+    var rate by remember { mutableStateOf("") }
+    var months by remember { mutableStateOf("") }
+    val principalValue = principal.toBigDecimalOrNull() ?: BigDecimal.ZERO
+    val rateValue = rate.toBigDecimalOrNull() ?: BigDecimal.ZERO
+    val monthValue = months.toIntOrNull() ?: 0
+    val result = principalValue.multiply(BigDecimal.ONE.add(rateValue.divide(BigDecimal("100")).multiply(BigDecimal(monthValue).divide(BigDecimal("12")))))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.interest_calculator)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(principal, { principal = it }, label = { Text(stringResource(R.string.principal_amount)) }, singleLine = true)
+                OutlinedTextField(rate, { rate = it }, label = { Text(stringResource(R.string.annual_interest_percent)) }, singleLine = true)
+                OutlinedTextField(months, { months = it }, label = { Text(stringResource(R.string.months)) }, singleLine = true)
+                Text("${stringResource(R.string.total)}: ${result.setScale(2, java.math.RoundingMode.HALF_UP)}")
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) } }
     )
 }
 
@@ -1544,18 +2035,29 @@ private fun SettingsPage(
     onImport: () -> Unit,
     onImportCsv: () -> Unit,
     transactionCount: Int,
-    accountCount: Int
+    accountCount: Int,
+    onRefreshRates: (String) -> Unit,
+    onAddBudget: () -> Unit,
+    onAddRecurring: () -> Unit,
+    onAddDebt: () -> Unit,
+    onAddGoal: () -> Unit,
+    onOpenCalculator: () -> Unit
 ) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("preferences", android.content.Context.MODE_PRIVATE) }
     var reminderEnabled by remember { mutableStateOf(preferences.getBoolean("daily_reminder", false)) }
     var needsPermission by remember { mutableStateOf(false) }
+    var language by remember { mutableStateOf(preferences.getString("language", "system").orEmpty()) }
+    var themeMode by remember { mutableStateOf(preferences.getString("theme_mode", "system").orEmpty()) }
+    var baseCurrency by remember { mutableStateOf(preferences.getString("base_currency", "USD").orEmpty()) }
+    var monthStart by remember { mutableStateOf(preferences.getInt("month_start", 1)) }
+    var reminderHour by remember { mutableStateOf(preferences.getInt("reminder_hour", 20)) }
     val permissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             reminderEnabled = true
             needsPermission = false
             preferences.edit().putBoolean("daily_reminder", true).apply()
-            Reminder.scheduleDaily(context, enabled = true)
+            Reminder.scheduleDaily(context, enabled = true, hour = preferences.getInt("reminder_hour", 20))
         } else {
             reminderEnabled = false
             needsPermission = true
@@ -1573,6 +2075,69 @@ private fun SettingsPage(
                     stringResource(R.string.local_data_summary, accountCount, transactionCount),
                     style = MaterialTheme.typography.labelLarge
                 )
+            }
+        }
+        Text(stringResource(R.string.general), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SettingsChoiceRow(
+                    title = stringResource(R.string.language),
+                    value = when (language) { "ar" -> "العربية"; "en" -> "English"; else -> stringResource(R.string.system_default) },
+                    options = listOf("system" to stringResource(R.string.system_default), "en" to "English", "ar" to "العربية"),
+                    onSelect = {
+                        language = it
+                        preferences.edit().putString("language", it).apply()
+                        if (it == "system") {
+                            val locale = context.resources.configuration.locales[0]
+                            Locale.setDefault(locale)
+                        } else {
+                            Locale.setDefault(Locale(it))
+                        }
+                        (context as? android.app.Activity)?.recreate()
+                    }
+                )
+                SettingsChoiceRow(
+                    title = stringResource(R.string.appearance),
+                    value = when (themeMode) { "light" -> stringResource(R.string.theme_light); "dark" -> stringResource(R.string.theme_dark); else -> stringResource(R.string.system_default) },
+                    options = listOf("system" to stringResource(R.string.system_default), "light" to stringResource(R.string.theme_light), "dark" to stringResource(R.string.theme_dark)),
+                    onSelect = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() }
+                )
+                SettingsChoiceRow(
+                    title = stringResource(R.string.base_currency),
+                    value = baseCurrency,
+                    options = listOf("USD","EUR","GBP","SAR","AED","TND","DZD","MAD","KWD","JPY","INR","CAD","AUD","CNY").map { it to it },
+                    onSelect = { baseCurrency = it; preferences.edit().putString("base_currency", it).apply() }
+                )
+                SettingsChoiceRow(
+                    title = stringResource(R.string.month_start),
+                    value = monthStart.toString(),
+                    options = (1..28).map { it.toString() to it.toString() },
+                    onSelect = { monthStart = it.toInt(); preferences.edit().putInt("month_start", monthStart).apply() }
+                )
+                SettingsChoiceRow(
+                    title = stringResource(R.string.reminder_time),
+                    value = "%02d:00".format(reminderHour),
+                    options = (0..23).map { it.toString() to "%02d:00".format(it) },
+                    onSelect = {
+                        reminderHour = it.toInt()
+                        preferences.edit().putInt("reminder_hour", reminderHour).apply()
+                        if (reminderEnabled) Reminder.scheduleDaily(context, enabled = true, hour = reminderHour)
+                    }
+                )
+                TextButton(
+                    onClick = { onRefreshRates(baseCurrency) },
+                    modifier = Modifier.align(Alignment.End)
+                ) { Text(stringResource(R.string.update_exchange_rates)) }
+            }
+        }
+        Text(stringResource(R.string.planning), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                SettingsActionRow(stringResource(R.string.monthly_budgets), Icons.Filled.AccountBalanceWallet, onAddBudget)
+                SettingsActionRow(stringResource(R.string.recurring_items), Icons.Filled.SwapHoriz, onAddRecurring)
+                SettingsActionRow(stringResource(R.string.debt_tracker), Icons.Filled.ArrowUpward, onAddDebt)
+                SettingsActionRow(stringResource(R.string.savings_goals), Icons.Filled.ArrowDownward, onAddGoal)
+                SettingsActionRow(stringResource(R.string.interest_calculator), Icons.Filled.Analytics, onOpenCalculator)
             }
         }
         Text(stringResource(R.string.backup_restore), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -1611,7 +2176,7 @@ private fun SettingsPage(
                         } else {
                             reminderEnabled = true
                             preferences.edit().putBoolean("daily_reminder", true).apply()
-                            Reminder.scheduleDaily(context, enabled = true)
+                            Reminder.scheduleDaily(context, enabled = true, hour = reminderHour)
                         }
                     }
                 )
@@ -1620,6 +2185,48 @@ private fun SettingsPage(
         if (needsPermission) Text(stringResource(R.string.notification_permission_needed), color = MaterialTheme.colorScheme.error)
         Text(stringResource(R.string.open_source), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text(stringResource(R.string.open_source_body), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SettingsChoiceRow(
+    title: String,
+    value: String,
+    options: List<Pair<String, String>>,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clickable { expanded = true }.padding(vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(value, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (key, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = { onSelect(key); expanded = false }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -1662,7 +2269,11 @@ private fun exportJson(
                 tags = dao.tagsSnapshot(),
                 transactions = dao.transactionsSnapshot(),
                 transactionTags = dao.transactionTagsSnapshot(),
-                exchangeRates = dao.allExchangeRates()
+                exchangeRates = dao.allExchangeRates(),
+                budgets = dao.budgetsSnapshot(),
+                recurringSchedules = dao.recurringSchedulesSnapshot(),
+                debts = dao.debtsSnapshot(),
+                savingsGoals = dao.savingsGoalsSnapshot()
             )
             val content = BackupService.exportJson(backup)
             contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(content) }
