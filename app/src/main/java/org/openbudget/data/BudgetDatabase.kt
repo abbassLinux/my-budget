@@ -49,6 +49,18 @@ interface BudgetDao {
     @Insert
     suspend fun addTransaction(transaction: TransactionEntity): Long
 
+    @androidx.room.Delete
+    suspend fun deleteTransaction(transaction: TransactionEntity)
+
+    @androidx.room.Update
+    suspend fun updateTransaction(transaction: TransactionEntity)
+
+    @androidx.room.Delete
+    suspend fun deleteCategory(category: CategoryEntity)
+
+    @Query("UPDATE transactions SET categoryId = :targetId WHERE categoryId = :sourceId")
+    suspend fun moveTransactionsCategory(sourceId: Long, targetId: Long?)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun linkTag(link: TransactionTagCrossRef)
 
@@ -121,11 +133,78 @@ interface BudgetDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExchangeRates(items: List<ExchangeRateEntity>)
 
+    @Query("SELECT * FROM budgets ORDER BY yearMonth DESC")
+    fun budgets(): Flow<List<BudgetEntity>>
+
+    @Insert
+    suspend fun addBudget(budget: BudgetEntity): Long
+
+    @Query("DELETE FROM budgets")
+    suspend fun clearBudgets()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBudgets(items: List<BudgetEntity>)
+
+    @Query("SELECT * FROM budgets")
+    suspend fun budgetsSnapshot(): List<BudgetEntity>
+
+    @Query("SELECT * FROM recurring_schedules ORDER BY nextAt")
+    fun recurringSchedules(): Flow<List<RecurringScheduleEntity>>
+
+    @Insert
+    suspend fun addRecurringSchedule(schedule: RecurringScheduleEntity): Long
+
+    @androidx.room.Update
+    suspend fun updateRecurringSchedule(schedule: RecurringScheduleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecurringSchedules(items: List<RecurringScheduleEntity>)
+
+    @Query("DELETE FROM recurring_schedules")
+    suspend fun clearRecurringSchedules()
+
+    @Query("SELECT * FROM recurring_schedules")
+    suspend fun recurringSchedulesSnapshot(): List<RecurringScheduleEntity>
+
+    @Query("SELECT * FROM debts ORDER BY dueAt")
+    fun debts(): Flow<List<DebtEntity>>
+
+    @Insert
+    suspend fun addDebt(debt: DebtEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDebts(items: List<DebtEntity>)
+
+    @Query("DELETE FROM debts")
+    suspend fun clearDebts()
+
+    @Query("SELECT * FROM debts")
+    suspend fun debtsSnapshot(): List<DebtEntity>
+
+    @Query("SELECT * FROM savings_goals ORDER BY targetAt")
+    fun savingsGoals(): Flow<List<SavingsGoalEntity>>
+
+    @Insert
+    suspend fun addSavingsGoal(goal: SavingsGoalEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSavingsGoals(items: List<SavingsGoalEntity>)
+
+    @Query("DELETE FROM savings_goals")
+    suspend fun clearSavingsGoals()
+
+    @Query("SELECT * FROM savings_goals")
+    suspend fun savingsGoalsSnapshot(): List<SavingsGoalEntity>
+
     @Transaction
     suspend fun restoreBackup(backup: BackupData) {
         clearTransactionTags()
         clearTransactions()
         clearExchangeRates()
+        clearBudgets()
+        clearRecurringSchedules()
+        clearDebts()
+        clearSavingsGoals()
         clearTags()
         clearCategories()
         clearProjects()
@@ -137,6 +216,10 @@ interface BudgetDao {
         insertTransactions(backup.transactions)
         insertTransactionTags(backup.transactionTags)
         insertExchangeRates(backup.exchangeRates)
+        insertBudgets(backup.budgets)
+        insertRecurringSchedules(backup.recurringSchedules)
+        insertDebts(backup.debts)
+        insertSavingsGoals(backup.savingsGoals)
     }
     @Transaction
     suspend fun addTransfer(sourceId: Long, destinationId: Long, amountMinor: Long, occurredAt: Long, note: String) {
@@ -161,15 +244,42 @@ interface BudgetDao {
             )
         )
     }
+
+    @Transaction
+    suspend fun addCrossCurrencyTransfer(
+        sourceId: Long,
+        destinationId: Long,
+        sourceAmountMinor: Long,
+        destinationAmountMinor: Long,
+        occurredAt: Long,
+        note: String
+    ) {
+        require(sourceId != destinationId) { "Transfer accounts must be different" }
+        val transferId = java.util.UUID.randomUUID().toString()
+        val groupNote = note.ifBlank { "Transfer" }
+        addTransaction(
+            TransactionEntity(
+                accountId = sourceId, kind = "EXPENSE", amountMinor = sourceAmountMinor,
+                occurredAt = occurredAt, note = "$groupNote · transfer out", transferId = transferId
+            )
+        )
+        addTransaction(
+            TransactionEntity(
+                accountId = destinationId, kind = "INCOME", amountMinor = destinationAmountMinor,
+                occurredAt = occurredAt, note = "$groupNote · transfer in", transferId = transferId
+            )
+        )
+    }
 }
 
 @Database(
     entities = [
         AccountEntity::class, ProjectEntity::class, CategoryEntity::class,
         TransactionEntity::class, TagEntity::class, TransactionTagCrossRef::class,
-        ExchangeRateEntity::class
+        ExchangeRateEntity::class, BudgetEntity::class, RecurringScheduleEntity::class,
+        DebtEntity::class, SavingsGoalEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class BudgetDatabase : RoomDatabase() {
@@ -186,6 +296,68 @@ abstract class BudgetDatabase : RoomDatabase() {
         val MIGRATION_2_3: Migration = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE transactions ADD COLUMN transferId TEXT")
+            }
+        }
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN budgetMinor INTEGER")
+                db.execSQL("ALTER TABLE projects ADD COLUMN currencyCode TEXT NOT NULL DEFAULT 'USD'")
+                db.execSQL("ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '#6750A4'")
+                db.execSQL("ALTER TABLE projects ADD COLUMN status TEXT NOT NULL DEFAULT 'IN_PROGRESS'")
+                db.execSQL("ALTER TABLE projects ADD COLUMN agreedAmountMinor INTEGER")
+                db.execSQL("ALTER TABLE categories ADD COLUMN icon TEXT NOT NULL DEFAULT 'category'")
+                db.execSQL("ALTER TABLE categories ADD COLUMN color TEXT NOT NULL DEFAULT '#6750A4'")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `budgets` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `categoryId` INTEGER NOT NULL,
+                        `yearMonth` TEXT NOT NULL,
+                        `amountMinor` INTEGER NOT NULL,
+                        `alertAtPercent` INTEGER NOT NULL DEFAULT 80,
+                        FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_budgets_categoryId` ON `budgets` (`categoryId`)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `recurring_schedules` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `accountId` INTEGER NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `amountMinor` INTEGER NOT NULL,
+                        `startAt` INTEGER NOT NULL,
+                        `nextAt` INTEGER NOT NULL,
+                        `intervalDays` INTEGER NOT NULL,
+                        `forever` INTEGER NOT NULL,
+                        `endAt` INTEGER,
+                        `categoryId` INTEGER,
+                        `note` TEXT NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `debts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `principalMinor` INTEGER NOT NULL,
+                        `paidMinor` INTEGER NOT NULL,
+                        `currencyCode` TEXT NOT NULL,
+                        `annualRatePercent` REAL NOT NULL,
+                        `dueAt` INTEGER,
+                        `isOwedToMe` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `savings_goals` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `targetMinor` INTEGER NOT NULL,
+                        `savedMinor` INTEGER NOT NULL,
+                        `currencyCode` TEXT NOT NULL,
+                        `targetAt` INTEGER,
+                        `note` TEXT NOT NULL
+                    )
+                """.trimIndent())
             }
         }
     }

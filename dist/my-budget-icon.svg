@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="512" height="512" viewBox="0 0 512 512"
+     role="img" aria-labelledby="title description">
+  <title id="title">My budget — ميزانيتي</title>
+  <desc id="description">
+    A premium minimal abstract vault door representing saving and control.
+  </desc>
+
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220"/>
+      <stop offset="1" stop-color="#172554"/>
+    </linearGradient>
+
+    <radialGradient id="halo" cx="50%" cy="46%" r="56%">
+      <stop offset="0" stop-color="#FBBF24" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#FBBF24" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFF7D6"/>
+      <stop offset="0.42" stop-color="#FDE68A"/>
+      <stop offset="0.72" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#D97706"/>
+    </linearGradient>
+
+    <linearGradient id="inner" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E293B"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12"
+                    flood-color="#020617" flood-opacity="0.38"/>
+    </filter>
+  </defs>
+
+  <!-- Premium midnight canvas -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#background)"/>
+  <circle cx="256" cy="248" r="194" fill="url(#halo)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112"
+        fill="none" stroke="#FDE68A" stroke-opacity="0.20" stroke-width="3"/>
+
+  <!-- Subtle geometric frame -->
+  <path d="M256 66 388 110 446 242 388 374 256 418 124 374 66 242 124 110Z"
+        fill="none" stroke="#FDE68A" stroke-opacity="0.16" stroke-width="3"/>
+
+  <!-- Abstract vault door -->
+  <g filter="url(#shadow)">
+    <circle cx="256" cy="248" r="138" fill="url(#metal)"/>
+    <circle cx="256" cy="248" r="108" fill="url(#inner)"/>
+    <circle cx="256" cy="248" r="108" fill="none"
+            stroke="#FDE68A" stroke-opacity="0.28" stroke-width="3"/>
+  </g>
+
+  <!-- Metallic highlight -->
+  <path d="M154 174a138 138 0 0 1 164-28"
+        fill="none" stroke="#FFF7D6" stroke-width="6"
+        stroke-linecap="round" opacity="0.65"/>
+
+  <!-- Vault bolts -->
+  <g fill="#B45309" opacity="0.72">
+    <circle cx="256" cy="134" r="7"/>
+    <circle cx="370" cy="248" r="7"/>
+    <circle cx="256" cy="362" r="7"/>
+    <circle cx="142" cy="248" r="7"/>
+  </g>
+
+  <!-- Keyhole: security and control -->
+  <circle cx="256" cy="226" r="24" fill="#FDE68A"/>
+  <path d="M244 242h24l10 58h-44Z" fill="#FDE68A"
+        stroke="#FDE68A" stroke-width="4" stroke-linejoin="round"/>
+</svg>
